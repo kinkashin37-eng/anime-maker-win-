@@ -1,0 +1,65 @@
+name: Build AnimeMakerStudio Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack zip if uploaded as zip
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "app.py")) {
+            $zip = Get-ChildItem -Filter "*.zip" | Select-Object -First 1
+            if ($zip) {
+              Write-Host "Unzipping $($zip.Name)..."
+              Expand-Archive -Path $zip.FullName -DestinationPath "." -Force
+              if (Test-Path "AnimeMakerStudio/app.py") {
+                Copy-Item -Path "AnimeMakerStudio/*" -Destination "." -Recurse -Force
+              }
+            }
+          }
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download static FFmpeg for Windows
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          Invoke-WebRequest -Uri $url -OutFile "ffmpeg.zip"
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_tmp" -Force
+          $ff = Get-ChildItem -Path "ffmpeg_tmp" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          Copy-Item -Path $ff.FullName -Destination "ffmpeg.exe" -Force
+          Remove-Item "ffmpeg.zip" -Force
+          Remove-Item "ffmpeg_tmp" -Recurse -Force
+
+      - name: Build Windows Desktop App (PyInstaller)
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onedir --windowed `
+            --name "AnimeMakerStudio" `
+            --icon "assets/app_icon.ico" `
+            --add-data "assets/app_icon.ico;assets" `
+            app.py
+          Copy-Item -Path "ffmpeg.exe" -Destination "dist/AnimeMakerStudio/ffmpeg.exe" -Force
+
+      - name: Upload Windows App Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnimeMakerStudio-Windows
+          path: dist/AnimeMakerStudio/
+          retention-days: 30
